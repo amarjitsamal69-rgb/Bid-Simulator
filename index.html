@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>DSP Bid Simulator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  /* =====================================================
+     DESIGN TOKENS
+     A "trading terminal" palette — deep indigo/navy base,
+     teal = efficiency/win, amber = cost/aggression, red = risk.
+     ===================================================== */
+  :root{
+    --bg: #0B0F1A;
+    --bg-elev: #0F1524;
+    --surface: #141C30;
+    --surface-2: #1B2540;
+    --border: #263252;
+    --text: #E9ECF4;
+    --text-dim: #8B93AC;
+    --teal: #2DD4BF;
+    --teal-dim: #1B7F73;
+    --amber: #F0A93A;
+    --amber-dim: #96691C;
+    --red: #F0576B;
+    --font-display: 'Space Grotesk', sans-serif;
+    --font-body: 'Inter', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+    --radius: 10px;
+    --shadow: 0 8px 24px rgba(0,0,0,0.35);
+  }
+  html[data-theme="light"]{
+    --bg: #F1F3F8;
+    --bg-elev: #FFFFFF;
+    --surface: #FFFFFF;
+    --surface-2: #EEF1F7;
+    --border: #DCE1EC;
+    --text: #131A2B;
+    --text-dim: #5B6480;
+    --teal: #0E9C8C;
+    --teal-dim: #C9F1EB;
+    --amber: #C97A12;
+    --amber-dim: #FBE7C6;
+    --red: #D23B54;
+    --shadow: 0 8px 24px rgba(20,28,50,0.08);
+  }
+
+  *{ box-sizing: border-box; }
+  body{ margin:0; }
+  html, body{ height:100%; }
+  body{
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    transition: background .25s ease, color .25s ease;
+  }
+  h1,h2,h3, .display{ font-family: var(--font-display); letter-spacing: -0.01em; }
+  .mono{ font-family: var(--font-mono); }
+  a{ color: inherit; }
+
+  /* ---------- Layout shell ---------- */
+  .shell{
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 20px 24px 60px;
+  }
+
+  /* ---------- Header ---------- */
+  header.topbar{
+    display:flex;
+    align-items:flex-start;
+    justify-content:space-between;
+    gap: 20px;
+    padding-bottom: 14px;
+  }
+  .brand{ display:flex; align-items:center; gap: 12px; }
+  .brand-mark{
+    width: 40px; height: 40px; border-radius: 9px;
+    background: linear-gradient(135deg, var(--teal), var(--amber));
+    display:flex; align-items:center; justify-content:center;
+    font-family: var(--font-mono); font-weight:700; color:#0B0F1A; font-size: 15px;
+    flex-shrink:0;
+  }
+  .brand h1{ font-size: 21px; margin:0; font-weight:700; }
+  .brand p{ margin: 2px 0 0; font-size: 13px; color: var(--text-dim); }
+  .theme-toggle{
+    display:flex; align-items:center; gap:8px;
+    background: var(--surface); border:1px solid var(--border);
+    border-radius: 999px; padding: 5px 6px; cursor:pointer;
+    font-family: var(--font-mono); font-size: 11px; color: var(--text-dim);
+    user-select:none;
+  }
+  .theme-toggle .dot{
+    width:16px; height:16px; border-radius:50%;
+    background: var(--teal); transition: transform .2s ease;
+  }
+  html[data-theme="light"] .theme-toggle .dot{ transform: translateX(0); background: var(--amber); }
+
+  /* ---------- Ticker (signature element): live auction tape ---------- */
+  .ticker-wrap{
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-elev);
+    overflow:hidden;
+    position:relative;
+    height: 34px;
+    margin-bottom: 22px;
+  }
+  .ticker-wrap::before{
+    content:"AUCTION TAPE";
+    position:absolute; left:0; top:0; bottom:0;
+    display:flex; align-items:center;
+    padding: 0 10px;
+    font-family: var(--font-mono); font-size: 10px; letter-spacing: .08em;
+    color: var(--bg); background: var(--teal);
+    z-index:2;
+  }
+  .ticker-track{
+    display:flex; align-items:center; gap: 22px;
+    white-space:nowrap;
+    height:100%;
+    padding-left: 140px;
+    animation: ticker-scroll 22s linear infinite;
+  }
+  @keyframes ticker-scroll{
+    from{ transform: translateX(0); }
+    to{ transform: translateX(-50%); }
+  }
+  .tick{
+    font-family: var(--font-mono); font-size: 11px; color: var(--text-dim);
+    display:inline-flex; gap:6px; align-items:center;
+  }
+  .tick .bid{ color: var(--text); }
+  .tick .win{ color: var(--teal); font-weight:700; }
+  .tick .loss{ color: var(--red); font-weight:700; }
+  @media (prefers-reduced-motion: reduce){
+    .ticker-track{ animation: none; }
+  }
+
+  /* ---------- Grid: sidebar + main ---------- */
+  .grid{
+    display:grid;
+    grid-template-columns: 300px 1fr;
+    gap: 22px;
+    align-items:start;
+  }
+  @media (max-width: 900px){
+    .grid{ grid-template-columns: 1fr; }
+  }
+
+  /* ---------- Card base ---------- */
+  .card{
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+  }
+  .card + .card{ margin-top: 18px; }
+  .card h2{ font-size: 13px; margin: 0 0 14px; text-transform: uppercase; letter-spacing:.06em; color: var(--text-dim); font-weight:600; }
+
+  /* ---------- Form ---------- */
+  .field{ margin-bottom: 16px; }
+  .field label{
+    display:flex; align-items:center; gap:5px;
+    font-size: 12.5px; color: var(--text-dim); margin-bottom: 6px; font-weight:500;
+  }
+  .field input[type="number"]{
+    width:100%;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 7px;
+    padding: 9px 10px;
+    font-family: var(--font-mono);
+    font-size: 13.5px;
+    outline:none;
+  }
+  .field input[type="number"]:focus{ border-color: var(--teal); }
+  .field-row{ display:flex; gap:10px; }
+  .field-row .field{ flex:1; }
+
+  /* info tooltip, CSS-only */
+  .info{
+    position:relative;
+    display:inline-flex; align-items:center; justify-content:center;
+    width:14px; height:14px; border-radius:50%;
+    background: var(--surface-2); border:1px solid var(--border);
+    color: var(--text-dim); font-size: 10px; cursor:help;
+  }
+  .info::after{
+    content: attr(data-tip);
+    position:absolute; left:50%; bottom: 130%; transform: translateX(-50%) translateY(4px);
+    width: 210px;
+    background: var(--bg-elev); color: var(--text);
+    border:1px solid var(--border);
+    padding: 8px 10px; border-radius: 7px;
+    font-size: 11.5px; line-height:1.4; font-family: var(--font-body);
+    opacity:0; pointer-events:none;
+    transition: opacity .15s ease, transform .15s ease;
+    box-shadow: var(--shadow);
+    z-index: 5;
+    text-align:left;
+  }
+  .info:hover::after{ opacity:1; transform: translateX(-50%) translateY(0); }
+
+  /* Slider (bid shading aggressiveness) */
+  .slider-labels{ display:flex; justify-content:space-between; font-size: 10.5px; color: var(--text-dim); margin-top:6px; font-family: var(--font-mono); }
+  input[type="range"]{
+    -webkit-appearance:none; width:100%; height:4px; border-radius:2px;
+    background: linear-gradient(90deg, var(--teal), var(--amber));
+    outline:none;
+  }
+  input[type="range"]::-webkit-slider-thumb{
+    -webkit-appearance:none;
+    width:18px; height:18px; border-radius:50%;
+    background: var(--bg-elev);
+    border: 3px solid var(--amber);
+    cursor:pointer;
+  }
+  input[type="range"]::-moz-range-thumb{
+    width:16px; height:16px; border-radius:50%;
+    background: var(--bg-elev); border: 3px solid var(--amber); cursor:pointer;
+  }
+
+  .error-box{
+    display:none;
+    background: rgba(240,87,107,0.1);
+    border: 1px solid var(--red);
+    color: var(--red);
+    padding: 10px 12px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    margin-top: 4px;
+  }
+  .error-box.show{ display:block; }
+
+  /* ---------- KPI strip ---------- */
+  .kpi-grid{
+    display:grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+  }
+  @media (max-width: 700px){ .kpi-grid{ grid-template-columns: repeat(2,1fr); } }
+  .kpi{
+    background: var(--surface); border:1px solid var(--border); border-radius: var(--radius);
+    padding: 14px 14px 12px;
+  }
+  .kpi .label{ font-size: 10.5px; text-transform:uppercase; letter-spacing:.05em; color: var(--text-dim); display:flex; align-items:center; gap:5px; }
+  .kpi .value{ font-family: var(--font-mono); font-size: 21px; font-weight:700; margin-top:6px; }
+  .kpi .value.teal{ color: var(--teal); }
+  .kpi .value.amber{ color: var(--amber); }
+  .kpi .sub{ font-size: 11px; color: var(--text-dim); margin-top:2px; }
+
+  /* ---------- Charts ---------- */
+  .chart-box{ position:relative; height: 260px; }
+  .chart-box.small{ height: 190px; }
+  .charts-row{
+    display:grid; grid-template-columns: 1fr 1fr; gap: 18px;
+  }
+  @media (max-width: 900px){ .charts-row{ grid-template-columns: 1fr; } }
+  .mini-charts{
+    display:grid; grid-template-columns: repeat(3,1fr); gap: 14px;
+  }
+  @media (max-width: 700px){ .mini-charts{ grid-template-columns: 1fr; } }
+  .mini-title{ font-size: 11px; color: var(--text-dim); text-align:center; margin-bottom:4px; font-family: var(--font-mono); }
+
+  /* ---------- Pacing gauge ---------- */
+  .gauge-track{
+    height: 14px; border-radius: 999px; background: var(--surface-2);
+    border:1px solid var(--border);
+    overflow:hidden; position:relative; margin-top: 10px;
+  }
+  .gauge-fill{
+    height:100%; border-radius: 999px;
+    background: var(--teal);
+    width: 0%;
+    transition: width .35s ease, background .35s ease;
+  }
+  .gauge-marker{
+    position:absolute; top:-4px; bottom:-4px; width:2px; background: var(--text);
+    left: 100%;
+    opacity:.5;
+  }
+  .gauge-status{
+    display:inline-block; margin-top:10px;
+    font-family: var(--font-mono); font-size: 11.5px; font-weight:700;
+    padding: 4px 10px; border-radius: 999px;
+  }
+  .status-on{ color: var(--teal); background: rgba(45,212,191,.12); }
+  .status-over{ color: var(--amber); background: rgba(240,169,58,.12); }
+  .status-under{ color: var(--red); background: rgba(240,87,107,.12); }
+
+  /* ---------- How it works ---------- */
+  details.howitworks{
+    background: var(--surface); border:1px solid var(--border); border-radius: var(--radius);
+    padding: 14px 18px; margin-top: 18px;
+  }
+  details.howitworks summary{
+    cursor:pointer; font-family: var(--font-display); font-weight:600; font-size: 14px;
+    list-style: none; display:flex; align-items:center; justify-content:space-between;
+  }
+  details.howitworks summary::-webkit-details-marker{ display:none; }
+  details.howitworks summary::after{ content:"+"; font-size: 18px; color: var(--text-dim); }
+  details.howitworks[open] summary::after{ content:"–"; }
+  details.howitworks p{ font-size: 13px; line-height:1.6; color: var(--text-dim); }
+
+  button.run{
+    width:100%; padding: 11px; border-radius: 8px; border:none;
+    background: var(--teal); color: #06141F; font-weight:700; font-family: var(--font-body);
+    font-size: 13.5px; cursor:pointer; margin-top: 4px;
+  }
+  button.run:hover{ filter: brightness(1.08); }
+
+  footer{
+    text-align:center; color: var(--text-dim); font-size: 11.5px; margin-top: 30px;
+  }
+</style>
+</head>
+<body>
+
+<div class="shell">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">RTB</div>
+      <div>
+        <h1>DSP Bid Simulator</h1>
+        <p>Model bid‑shading tradeoffs across a simulated real‑time bidding auction — no DSP account required.</p>
+      </div>
+    </div>
+    <div class="theme-toggle" id="themeToggle">
+      <span id="themeLabel">DARK</span>
+      <span class="dot"></span>
+    </div>
+  </header>
+
+  <div class="ticker-wrap">
+    <div class="ticker-track" id="tickerTrack"></div>
+  </div>
+
+  <div class="grid">
+
+    <!-- ============ SIDEBAR: INPUTS ============ -->
+    <div class="card" id="sidebar">
+      <h2>Campaign Inputs</h2>
+
+      <div class="field">
+        <label>Total Campaign Budget ($)
+          <span class="info" data-tip="The full amount you're willing to spend across the entire campaign.">ⓘ</span>
+        </label>
+        <input type="number" id="budget" value="15000" min="0" step="100">
+      </div>
+
+      <div class="field">
+        <label>Target CPM Range ($)
+          <span class="info" data-tip="CPM = Cost Per 1,000 impressions. This is the price floor and ceiling you're willing to bid within this auction.">ⓘ</span>
+        </label>
+        <div class="field-row">
+          <input type="number" id="minCPM" placeholder="Min" value="2.50" min="0" step="0.1">
+          <input type="number" id="maxCPM" placeholder="Max" value="9.00" min="0" step="0.1">
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Available Impressions / Day
+          <span class="info" data-tip="Estimated auction volume: how many impressions matching your targeting appear per day, win or lose.">ⓘ</span>
+        </label>
+        <input type="number" id="volume" value="500000" min="0" step="1000">
+      </div>
+
+      <div class="field">
+        <label>Bid Shading Aggressiveness
+          <span class="info" data-tip="Bid shading means bidding below your max CPM to save money. Conservative shades hard for efficiency; Aggressive bids near the ceiling for volume.">ⓘ</span>
+        </label>
+        <input type="range" id="aggressiveness" min="0" max="2" step="1" value="1">
+        <div class="slider-labels">
+          <span>Conservative</span><span>Balanced</span><span>Aggressive</span>
+        </div>
+      </div>
+
+      <div class="field-row">
+        <div class="field">
+          <label>Campaign Duration (days)</label>
+          <input type="number" id="duration" value="14" min="1" step="1">
+        </div>
+        <div class="field">
+          <label>Daily Impression Goal
+            <span class="info" data-tip="Your target number of impressions to deliver each day of the campaign.">ⓘ</span>
+          </label>
+          <input type="number" id="goal" value="30000" min="0" step="500">
+        </div>
+      </div>
+
+      <div class="error-box" id="errorBox"></div>
+      <button class="run" id="runBtn">Run Simulation</button>
+    </div>
+
+    <!-- ============ MAIN: RESULTS ============ -->
+    <div id="mainArea">
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="label">Win Rate <span class="info" data-tip="The estimated % of auctions you win at the recommended bid price.">ⓘ</span></div>
+          <div class="value teal mono" id="kpiWinRate">–</div>
+          <div class="sub" id="kpiWinRateSub">at recommended bid</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Effective CPM <span class="info" data-tip="The average price per 1,000 impressions you'd actually pay at the recommended bid.">ⓘ</span></div>
+          <div class="value amber mono" id="kpiCPM">–</div>
+          <div class="sub" id="kpiCPMSub">&nbsp;</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Impressions / Day</div>
+          <div class="value mono" id="kpiImpDay">–</div>
+          <div class="sub" id="kpiImpDaySub">&nbsp;</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Days to Exhaust Budget</div>
+          <div class="value mono" id="kpiDaysBudget">–</div>
+          <div class="sub" id="kpiDaysBudgetSub">&nbsp;</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Win Rate vs. Bid Price</h2>
+        <div class="chart-box"><canvas id="winRateChart"></canvas></div>
+      </div>
+
+      <div class="card">
+        <h2>Strategy Comparison — Conservative / Balanced / Aggressive</h2>
+        <div class="mini-charts">
+          <div>
+            <div class="mini-title">WIN RATE (%)</div>
+            <div class="chart-box small"><canvas id="cmpWinRate"></canvas></div>
+          </div>
+          <div>
+            <div class="mini-title">EFFECTIVE CPM ($)</div>
+            <div class="chart-box small"><canvas id="cmpCPM"></canvas></div>
+          </div>
+          <div>
+            <div class="mini-title">DAYS TO EXHAUST BUDGET</div>
+            <div class="chart-box small"><canvas id="cmpDays"></canvas></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Budget Pacing <span class="info" data-tip="Compares your projected daily spend at the recommended bid to the flat daily budget needed to spend evenly across the campaign.">ⓘ</span></h2>
+        <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-dim); font-family: var(--font-mono);">
+          <span id="gaugeLeftLabel">$0 / day</span>
+          <span id="gaugeRightLabel">Plan: $0 / day</span>
+        </div>
+        <div class="gauge-track">
+          <div class="gauge-fill" id="gaugeFill"></div>
+          <div class="gauge-marker"></div>
+        </div>
+        <span class="gauge-status status-on" id="gaugeStatus">ON PACE</span>
+        <div class="sub" style="margin-top:8px;" id="gaugeExtra"></div>
+      </div>
+
+      <details class="howitworks">
+        <summary>How this simulation works</summary>
+        <p>The simulator treats every auction as a contest between your bid and the market. As your bid moves from the minimum toward the maximum CPM in your range, the estimated win rate rises along an S‑shaped (logistic) curve — barely winning anything near the floor, and topping out around 90% near the ceiling, since no bidder wins every auction in real RTB. This is what "bid shading" trades off: shade your bid down and you pay less per impression, but you lose more auctions; bid closer to the ceiling and you win more often at a higher effective cost.</p>
+        <p>The three strategies simply pick a different point on that curve: Conservative bids near the low end of your range for maximum cost efficiency, Aggressive bids near the top for maximum delivery speed, and Balanced sits in the middle. From the chosen bid, the tool projects impressions won per day, daily spend, how many days until your budget runs out, and whether that pace is on track against a flat daily budget (your total budget divided evenly across the campaign).</p>
+        <p>This is an educational approximation, not a live DSP feed — real auctions are affected by competitor density, seasonality, frequency capping, and platform-specific clearing rules that this tool doesn't model.</p>
+      </details>
+
+      <footer>DSP Bid Simulator — a training tool for learning programmatic bidding concepts. Not connected to any live ad exchange.</footer>
+    </div>
+  </div>
+</div>
+
+<script>
+/* =====================================================================
+   DSP BID SIMULATOR — SIMULATION ENGINE
+   All values below are simplified, illustrative models of RTB dynamics
+   meant for teaching bid-shading tradeoffs — not a real clearing engine.
+   ===================================================================== */
+
+// ---- Tunable constants (safe to tweak) ----
+const MAX_WIN_RATE = 0.92;      // win rate never reaches 100%, even at max CPM
+const CURVE_STEEPNESS = 9;      // higher = sharper S-curve transition
+const STRATEGY_POSITIONS = {    // where each strategy sits within [minCPM, maxCPM] as a 0-1 fraction
+  conservative: 0.22,
+  balanced: 0.50,
+  aggressive: 0.80
+};
+const AGGRESSIVENESS_KEYS = ['conservative', 'balanced', 'aggressive'];
+const AGGRESSIVENESS_LABELS = ['Conservative', 'Balanced', 'Aggressive'];
+
+// ---- DOM refs ----
+const el = (id) => document.getElementById(id);
+const inputs = {
+  budget: el('budget'), minCPM: el('minCPM'), maxCPM: el('maxCPM'),
+  volume: el('volume'), aggressiveness: el('aggressiveness'),
+  duration: el('duration'), goal: el('goal')
+};
+const errorBox = el('errorBox');
+
+// ---- Formatting helpers ----
+const fmtCurrency = (n) => '$' + n.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+const fmtPercent = (n) => n.toFixed(1) + '%';
+const fmtNumber = (n) => Math.round(n).toLocaleString('en-US');
+const fmtDays = (n) => (!isFinite(n) ? '∞' : (n >= 100 ? '99+' : n.toFixed(1)));
+
+// ---- Core math ----
+function clamp(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); }
+
+function winRateAt(bid, minCPM, maxCPM){
+  const x = clamp((bid - minCPM) / (maxCPM - minCPM), 0, 1);
+  // logistic curve centered at x=0.5, scaled so it approaches ~0 near min and MAX_WIN_RATE near max
+  return MAX_WIN_RATE / (1 + Math.exp(-CURVE_STEEPNESS * (x - 0.5)));
+}
+
+function computeStrategy(xPos, cfg){
+  const bid = cfg.minCPM + xPos * (cfg.maxCPM - cfg.minCPM);
+  const winRate = winRateAt(bid, cfg.minCPM, cfg.maxCPM);
+  const effectiveCPM = bid; // simplification: assume you clear at (roughly) your bid
+  const impressionsPerDay = cfg.volume * winRate;
+  const dailySpend = (impressionsPerDay / 1000) * effectiveCPM;
+  const daysToExhaustBudget = dailySpend > 0 ? cfg.budget / dailySpend : Infinity;
+  const cappedDays = Math.min(daysToExhaustBudget, cfg.duration);
+  const totalImpressions = impressionsPerDay * cappedDays;
+  const neededForGoal = cfg.goal * cfg.duration;
+  const daysToHitGoal = impressionsPerDay > 0 ? neededForGoal / impressionsPerDay : Infinity;
+  const plannedDailyBudget = cfg.budget / cfg.duration;
+  const pacingRatio = plannedDailyBudget > 0 ? dailySpend / plannedDailyBudget : 0;
+
+  let pacingStatus = 'On Pace';
+  if (pacingRatio > 1.05) pacingStatus = 'Overpacing';
+  else if (pacingRatio < 0.95) pacingStatus = 'Underpacing';
+
+  return {
+    bid, winRate, effectiveCPM, impressionsPerDay, dailySpend,
+    daysToExhaustBudget, totalImpressions, daysToHitGoal,
+    plannedDailyBudget, pacingRatio, pacingStatus
+  };
+}
+
+// ---- Validation ----
+function validate(cfg){
+  if ([cfg.budget, cfg.minCPM, cfg.maxCPM, cfg.volume, cfg.duration, cfg.goal].some(v => isNaN(v))){
+    return 'Please fill in every field with a valid number.';
+  }
+  if (cfg.budget <= 0) return 'Campaign budget must be greater than $0.';
+  if (cfg.minCPM <= 0 || cfg.maxCPM <= 0) return 'CPM values must be greater than $0.';
+  if (cfg.minCPM >= cfg.maxCPM) return 'Min CPM must be lower than Max CPM.';
+  if (cfg.volume <= 0) return 'Available impressions per day must be greater than 0.';
+  if (cfg.duration <= 0) return 'Campaign duration must be at least 1 day.';
+  if (cfg.goal <= 0) return 'Daily impression goal must be greater than 0.';
+  return null;
+}
+
+function readConfig(){
+  return {
+    budget: parseFloat(inputs.budget.value),
+    minCPM: parseFloat(inputs.minCPM.value),
+    maxCPM: parseFloat(inputs.maxCPM.value),
+    volume: parseFloat(inputs.volume.value),
+    duration: parseInt(inputs.duration.value, 10),
+    goal: parseFloat(inputs.goal.value),
+    aggressivenessIdx: parseInt(inputs.aggressiveness.value, 10)
+  };
+}
+
+// ---- Charts (created once, updated on each run) ----
+let winRateChart, cmpWinRateChart, cmpCPMChart, cmpDaysChart;
+
+function chartTheme(){
+  const styles = getComputedStyle(document.documentElement);
+  return {
+    text: styles.getPropertyValue('--text-dim').trim(),
+    grid: styles.getPropertyValue('--border').trim(),
+    teal: styles.getPropertyValue('--teal').trim(),
+    amber: styles.getPropertyValue('--amber').trim(),
+    red: styles.getPropertyValue('--red').trim(),
+    font: 'Inter'
+  };
+}
+
+function baseScaleOptions(t){
+  return {
+    ticks: { color: t.text, font: { size: 10.5, family: t.font } },
+    grid: { color: t.grid, drawBorder: false }
+  };
+}
+
+function initCharts(){
+  const t = chartTheme();
+
+  winRateChart = new Chart(el('winRateChart'), {
+    type: 'line',
+    data: {
+      datasets: [
+        {
+          label: 'Win Rate %',
+          data: [],
+          borderColor: t.teal,
+          backgroundColor: 'transparent',
+          borderWidth: 2.5,
+          pointRadius: 0,
+          tension: 0.25,
+          parsing: false
+        },
+        {
+          label: 'Recommended Bid',
+          data: [],
+          type: 'scatter',
+          borderColor: t.amber,
+          backgroundColor: t.amber,
+          pointRadius: 7,
+          pointHoverRadius: 8,
+          parsing: false
+        }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      animation: { duration: 400 },
+      plugins: {
+        legend: { labels: { color: t.text, font: { size: 11 } } },
+        tooltip: {
+          callbacks: {
+            label: (ctx) => `Bid $${ctx.parsed.x.toFixed(2)} → Win Rate ${ctx.parsed.y.toFixed(1)}%`
+          }
+        }
+      },
+      scales: {
+        x: { type: 'linear', title: { display: true, text: 'Bid Price (CPM $)', color: t.text, font:{size:11} }, ...baseScaleOptions(t) },
+        y: { min: 0, max: 100, title: { display: true, text: 'Win Rate (%)', color: t.text, font:{size:11} }, ...baseScaleOptions(t) }
+      }
+    }
+  });
+
+  const miniOpts = (t, suffix) => ({
+    responsive: true, maintainAspectRatio: false,
+    animation: { duration: 400 },
+    plugins: {
+      legend: { display: false },
+      tooltip: { callbacks: { label: (ctx) => `${ctx.parsed.y}${suffix}` } }
+    },
+    scales: {
+      x: { ...baseScaleOptions(t), grid: { display: false } },
+      y: { ...baseScaleOptions(t), beginAtZero: true }
+    }
+  });
+
+  const barColors = [t.teal, t.amber, t.red];
+
+  cmpWinRateChart = new Chart(el('cmpWinRate'), {
+    type: 'bar',
+    data: { labels: AGGRESSIVENESS_LABELS, datasets: [{ data: [], backgroundColor: barColors, borderRadius: 5 }] },
+    options: miniOpts(t, '%')
+  });
+  cmpCPMChart = new Chart(el('cmpCPM'), {
+    type: 'bar',
+    data: { labels: AGGRESSIVENESS_LABELS, datasets: [{ data: [], backgroundColor: barColors, borderRadius: 5 }] },
+    options: miniOpts(t, '')
+  });
+  cmpDaysChart = new Chart(el('cmpDays'), {
+    type: 'bar',
+    data: { labels: AGGRESSIVENESS_LABELS, datasets: [{ data: [], backgroundColor: barColors, borderRadius: 5 }] },
+    options: miniOpts(t, 'd')
+  });
+}
+
+function updateCharts(cfg, all, recKey){
+  const points = [];
+  const steps = 40;
+  for (let i = 0; i <= steps; i++){
+    const bid = cfg.minCPM + (i / steps) * (cfg.maxCPM - cfg.minCPM);
+    points.push({ x: bid, y: winRateAt(bid, cfg.minCPM, cfg.maxCPM) * 100 });
+  }
+  winRateChart.data.datasets[0].data = points;
+  winRateChart.data.datasets[1].data = [{ x: all[recKey].bid, y: all[recKey].winRate * 100 }];
+  winRateChart.options.scales.x.min = cfg.minCPM;
+  winRateChart.options.scales.x.max = cfg.maxCPM;
+  winRateChart.update();
+
+  cmpWinRateChart.data.datasets[0].data = AGGRESSIVENESS_KEYS.map(k => +(all[k].winRate * 100).toFixed(1));
+  cmpWinRateChart.update();
+
+  cmpCPMChart.data.datasets[0].data = AGGRESSIVENESS_KEYS.map(k => +all[k].effectiveCPM.toFixed(2));
+  cmpCPMChart.update();
+
+  cmpDaysChart.data.datasets[0].data = AGGRESSIVENESS_KEYS.map(k => isFinite(all[k].daysToExhaustBudget) ? +Math.min(all[k].daysToExhaustBudget, 99).toFixed(1) : 99);
+  cmpDaysChart.update();
+}
+
+// ---- Ticker (signature ambient element) ----
+function buildTicker(cfg){
+  const track = el('tickerTrack');
+  const items = [];
+  for (let i = 0; i < 24; i++){
+    const bid = cfg.minCPM + Math.random() * (cfg.maxCPM - cfg.minCPM);
+    const won = Math.random() < winRateAt(bid, cfg.minCPM, cfg.maxCPM);
+    items.push(`<span class="tick"><span class="bid">$${bid.toFixed(2)}</span><span class="${won ? 'win' : 'loss'}">${won ? 'WIN' : 'LOSS'}</span></span>`);
+  }
+  // duplicate the list once so the CSS scroll loop (translateX -50%) is seamless
+  track.innerHTML = items.join('') + items.join('');
+}
+
+// ---- KPI + gauge rendering ----
+function renderResults(cfg, all, recKey){
+  const rec = all[recKey];
+
+  el('kpiWinRate').textContent = fmtPercent(rec.winRate * 100);
+  el('kpiWinRateSub').textContent = `bid ${fmtCurrency(rec.bid)} CPM · ${AGGRESSIVENESS_LABELS[cfg.aggressivenessIdx]}`;
+
+  el('kpiCPM').textContent = fmtCurrency(rec.effectiveCPM);
+  el('kpiCPMSub').textContent = `range $${cfg.minCPM.toFixed(2)}–$${cfg.maxCPM.toFixed(2)}`;
+
+  el('kpiImpDay').textContent = fmtNumber(rec.impressionsPerDay);
+  el('kpiImpDaySub').textContent = `goal: ${fmtNumber(cfg.goal)}/day`;
+
+  el('kpiDaysBudget').textContent = fmtDays(rec.daysToExhaustBudget);
+  el('kpiDaysBudgetSub').textContent = `of ${cfg.duration}-day campaign`;
+
+  // Pacing gauge
+  const pct = clamp(rec.pacingRatio * 100, 0, 150);
+  const fill = el('gaugeFill');
+  fill.style.width = Math.min(pct, 100) + '%';
+  const statusEl = el('gaugeStatus');
+  statusEl.className = 'gauge-status ' + (rec.pacingStatus === 'On Pace' ? 'status-on' : rec.pacingStatus === 'Overpacing' ? 'status-over' : 'status-under');
+  statusEl.textContent = rec.pacingStatus.toUpperCase();
+  fill.style.background = rec.pacingStatus === 'On Pace' ? 'var(--teal)' : rec.pacingStatus === 'Overpacing' ? 'var(--amber)' : 'var(--red)';
+
+  el('gaugeLeftLabel').textContent = `${fmtCurrency(rec.dailySpend)} / day projected`;
+  el('gaugeRightLabel').textContent = `Plan: ${fmtCurrency(rec.plannedDailyBudget)} / day`;
+
+  const totalImp = fmtNumber(Math.min(rec.daysToExhaustBudget, cfg.duration) * rec.impressionsPerDay);
+  el('gaugeExtra').textContent = `Total estimated impressions over ${cfg.duration} days: ${totalImp} · Days to hit total daily-goal target: ${fmtDays(rec.daysToHitGoal)}`;
+}
+
+// ---- Main run ----
+function runSimulation(){
+  const cfg = readConfig();
+  const err = validate(cfg);
+
+  if (err){
+    errorBox.textContent = err;
+    errorBox.classList.add('show');
+    return;
+  }
+  errorBox.classList.remove('show');
+
+  const all = {};
+  AGGRESSIVENESS_KEYS.forEach(key => {
+    all[key] = computeStrategy(STRATEGY_POSITIONS[key], cfg);
+  });
+  const recKey = AGGRESSIVENESS_KEYS[cfg.aggressivenessIdx];
+
+  renderResults(cfg, all, recKey);
+  updateCharts(cfg, all, recKey);
+  buildTicker(cfg);
+}
+
+// ---- Theme toggle ----
+el('themeToggle').addEventListener('click', () => {
+  const html = document.documentElement;
+  const isLight = html.getAttribute('data-theme') === 'light';
+  html.setAttribute('data-theme', isLight ? 'dark' : 'light');
+  el('themeLabel').textContent = isLight ? 'DARK' : 'LIGHT';
+  // charts read CSS vars at init time only — rebuild them so colors match the new theme
+  [winRateChart, cmpWinRateChart, cmpCPMChart, cmpDaysChart].forEach(c => c.destroy());
+  initCharts();
+  runSimulation();
+});
+
+// ---- Live updates on every input ----
+Object.values(inputs).forEach(input => {
+  input.addEventListener('input', runSimulation);
+});
+el('runBtn').addEventListener('click', runSimulation);
+
+// ---- Boot ----
+initCharts();
+runSimulation();
+</script>
+</body>
+</html>
